@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Nia • Backyard Walk (Split Layout)</title>
+<style>
+  :root { --paneW: 50vw; } /* left 50% game, right 50% controls */
+  html, body { height: 100%; margin: 0; background:#111; color:#fff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;}
+  .wrap { display:flex; height: 100dvh; width: 100vw; overflow:hidden; }
+
+  /* Left: game area */
+  #gamePane { width: var(--paneW); height: 100%; background:#000; position: relative; }
+  #game { display:block; width:100%; height:100%; touch-action:none; }
+
+  /* Right: controls panel */
+  #controlsPane { width: calc(100vw - var(--paneW)); height: 100%; position: relative; 
+                  background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.01)); 
+                  border-left: 1px solid rgba(255,255,255,.08);
+                  box-shadow: inset 0 0 40px rgba(0,0,0,.35);
+                }
+  #controlsPane h2 { font-size: 16px; font-weight: 600; opacity:.9; margin: 14px 16px 6px; }
+  #controlsPane .tip { font-size: 12px; opacity:.7; margin: 0 16px 10px; line-height: 1.35; }
+
+  /* Analog stick (inside controls pane) */
+  .stick {
+    position: absolute; left: 24px; bottom: 24px; width: 150px; height: 150px;
+    border-radius: 50%; background: rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.2);
+    display: none; /* shown on touch, or you can force display:block */
+  }
+  .stick > div {
+    position:absolute; left:50%; top:50%; transform: translate(-50%,-50%);
+    width:70px; height:70px; border-radius:50%;
+    background: rgba(255,255,255,.15); border:1px solid rgba(255,255,255,.25);
+    backdrop-filter: blur(2px);
+  }
+
+  /* D‑pad */
+  .dpad {
+    position: absolute; right: 24px; bottom: 24px; width: 150px; height:150px; display:none;
+  }
+  .dpad button {
+    position:absolute; width:54px; height:54px; border-radius:10px; border:1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.1); color:#fff; font-weight:700; font-size:16px;
+    backdrop-filter: blur(2px);
+    touch-action:none;
+  }
+  .dpad button:active { background: rgba(255,255,255,.2); }
+  .dpad .up    { left:48px; top:0;        }
+  .dpad .down  { left:48px; bottom:0;     }
+  .dpad .left  { left:0;    top:48px;     }
+  .dpad .right { right:0;   top:48px;     }
+
+  /* Show controls on touch devices by default */
+  @media (pointer:coarse) {
+    .stick { display:block; }
+    .dpad  { display:block; }
+  }
+
+  /* Toggle row */
+  .toggles { position:absolute; left:16px; top:8px; right:16px; display:flex; gap:12px; align-items:center; }
+  .toggles label { font-size: 12px; display:flex; gap:6px; align-items:center; opacity:.9; }
+  .toggles input { transform: scale(1.05); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- LEFT: GAME -->
+  <section id="gamePane">
+    <canvas id="game"></canvas>
+  </section>
+
+  <!-- RIGHT: CONTROLS -->
+  <aside id="controlsPane">
+    <div class="toggles">
+      <label><input type="checkbox" id="toggleStick" checked> Analog stick</label>
+      <label><input type="checkbox" id="toggleDpad"> D‑pad</label>
+    </div>
+    <h2>Controls</h2>
+    <p class="tip">Mobile: drag the analog stick or tap the D‑pad. <br>Desktop: use Arrow keys or WASD.</p>
+
+    <div class="stick" id="stick"><div id="stickKnob"></div></div>
+
+    <div class="dpad" id="dpad">
+      <button class="up"    data-dir="up">▲</button>
+      <button class="down"  data-dir="down">▼</button>
+      <button class="left"  data-dir="left">◀</button>
+      <button class="right" data-dir="right">▶</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+/* ====== CONFIG: your assets ====== */
+const ASSETS = {
+  background: "https://i.imgur.com/WMZu5E8_d.webp?maxwidth=760&fidelity=grand",
+  idleRight: "https://i.imgur.com/z7GSZUR_d.webp?maxwidth=760&fidelity=grand",
+  idleLeft:  "https://i.imgur.com/fd6sQJP_d.webp?maxwidth=760&fidelity=grand",
+  walkRight: [
+    "https://i.imgur.com/ivFOwq8_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/6Uw3fzE_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/DwAI1Ow_d.webp?maxwidth=760&fidelity=grand",
+  ],
+  walkLeft: [
+    "https://i.imgur.com/cRYm88A_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/DyXDOpN_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/57dHXQO_d.webp?maxwidth=760&fidelity=grand",
+  ],
+  walkUp: [
+    "https://i.imgur.com/iYEHNKj_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/fBGLCMf_d.webp?maxwidth=760&fidelity=grand",
+  ],
+  walkDown: [
+    "https://i.imgur.com/M8BxUGr_d.webp?maxwidth=760&fidelity=grand",
+    "https://i.imgur.com/SpzHALD_d.webp?maxwidth=760&fidelity=grand",
+  ],
+};
+
+/* ====== Utilities ====== */
+function loadImage(src){
+  return new Promise((resolve,reject)=>{
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = ()=>resolve(img);
+    img.onerror = ()=>reject(new Error("Failed to load "+src));
+    img.src = src;
+  });
+}
+async function loadAssets(){
+  const out = { walkRight:[], walkLeft:[], walkUp:[], walkDown:[] };
+  out.background = await loadImage(ASSETS.background);
+  out.idleRight  = await loadImage(ASSETS.idleRight);
+  out.idleLeft   = await loadImage(ASSETS.idleLeft);
+  for (const u of ASSETS.walkRight) out.walkRight.push(await loadImage(u));
+  for (const u of ASSETS.walkLeft)  out.walkLeft.push(await loadImage(u));
+  for (const u of ASSETS.walkUp)    out.walkUp.push(await loadImage(u));
+  for (const u of ASSETS.walkDown)  out.walkDown.push(await loadImage(u));
+  return out;
+}
+
+/* ====== Input: keyboard + analog + dpad ====== */
+const keys = new Set();
+window.addEventListener('keydown', e=>{
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key)) e.preventDefault();
+  keys.add(e.key.toLowerCase());
+});
+window.addEventListener('keyup', e=>keys.delete(e.key.toLowerCase()));
+function keyVec(){
+  const up = keys.has("arrowup") || keys.has("w");
+  const down = keys.has("arrowdown") || keys.has("s");
+  const left = keys.has("arrowleft") || keys.has("a");
+  const right= keys.has("arrowright") || keys.has("d");
+  let x = (right?1:0) - (left?1:0);
+  let y = (down?1:0) - (up?1:0);
+  const m = Math.hypot(x,y)||1;
+  return {x:x/m, y:y/m, active:(x||y)};
+}
+
+/* --- Analog stick inside controls pane --- */
+const stickEl = document.getElementById('stick');
+const knobEl  = document.getElementById('stickKnob');
+let stickState = {active:false, dx:0, dy:0};
+
+function updateKnob(dx,dy){ knobEl.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`; }
+(function setupStick(){
+  const maxR = 55;
+  function rect(){ return stickEl.getBoundingClientRect(); }
+  function start(ev){ stickState.active=true; move(ev); }
+  function move(ev){
+    if(!stickState.active) return;
+    const r = rect(); const t = ev.touches ? ev.touches[0] : ev;
+    const cx = r.left + r.width/2, cy = r.top + r.height/2;
+    const dx = t.clientX - cx, dy = t.clientY - cy;
+    const len = Math.hypot(dx,dy); const clamped = Math.min(len, maxR);
+    const nx = len? dx/len : 0, ny = len? dy/len : 0;
+    stickState.dx = (clamped * nx)/maxR;
+    stickState.dy = (clamped * ny)/maxR;
+    updateKnob(clamped*nx, clamped*ny);
+    ev.preventDefault();
+  }
+  function end(){ stickState.active=false; stickState.dx=0; stickState.dy=0; updateKnob(0,0); }
+  ["pointerdown"].forEach(e=>stickEl.addEventListener(e,start));
+  ["pointermove"].forEach(e=>window.addEventListener(e,move));
+  ["pointerup","pointercancel","pointerleave"].forEach(e=>window.addEventListener(e,end));
+  // touch fallback
+  stickEl.addEventListener('touchstart', start, {passive:false});
+  window.addEventListener('touchmove', move, {passive:false});
+  window.addEventListener('touchend', end, {passive:false});
+})();
+
+/* --- D‑pad buttons map to keys --- */
+const dpadEl = document.getElementById('dpad');
+const dDirs = { up:"arrowup", down:"arrowdown", left:"arrowleft", right:"arrowright" };
+function press(dir, down){
+  const k = dDirs[dir]; if(!k) return;
+  if (down) keys.add(k); else keys.delete(k);
+}
+dpadEl.querySelectorAll("button").forEach(btn=>{
+  const dir = btn.dataset.dir;
+  const on = (e)=>{ press(dir,true); e.preventDefault(); };
+  const off= (e)=>{ press(dir,false); e.preventDefault(); };
+  btn.addEventListener("pointerdown", on);
+  btn.addEventListener("pointerup", off);
+  btn.addEventListener("pointercancel", off);
+  btn.addEventListener("pointerleave", off);
+  btn.addEventListener("touchstart", on, {passive:false});
+  btn.addEventListener("touchend", off, {passive:false});
+});
+
+/* Toggles */
+const toggleStick = document.getElementById('toggleStick');
+const toggleDpad  = document.getElementById('toggleDpad');
+function applyToggles(){
+  stickEl.style.display = toggleStick.checked ? "block" : "none";
+  dpadEl.style.display  = toggleDpad.checked  ? "block" : "none";
+}
+toggleStick.addEventListener('change', applyToggles);
+toggleDpad.addEventListener('change', applyToggles);
+
+/* Input vector priority: analog > keys */
+function inputVec(){
+  if (toggleStick.checked && (stickState.active || Math.hypot(stickState.dx,stickState.dy) > 0.05)){
+    const x = stickState.dx, y = stickState.dy; const m = Math.hypot(x,y)||1;
+    return {x:x/m, y:y/m, active: true};
+  }
+  return keyVec();
+}
+
+/* ====== Game ====== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resizeCanvas(){
+  // Canvas fills ONLY the left pane now
+  const pane = document.getElementById('gamePane');
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.floor(pane.clientWidth);
+  const h = Math.floor(pane.clientHeight);
+  canvas.style.width = w+"px";
+  canvas.style.height= h+"px";
+  canvas.width  = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', resizeCanvas);
+
+let G = {
+  images:null,
+  worldW: 0,
+  worldH: 0,
+  camX:0, camY:0,
+  player: {
+    x:0, y:0,
+    speed: 200,
+    facing: "right",
+    state: "idleRight",
+    frameIndex: 0,
+    spriteHeightFrac: 0.35, // slightly taller in the half-screen pane; tweak as you like
+  }
+};
+
+function currentSpriteAndFrames(){
+  const p = G.player, I = G.images;
+  const states = {
+    idleRight: [I.idleRight], idleLeft:[I.idleLeft],
+    walkRight: I.walkRight,   walkLeft: I.walkLeft,
+    walkUp: I.walkUp,         walkDown: I.walkDown,
+  };
+  const frames = states[p.state] || [I.idleRight];
+  let index = 0;
+  if (p.state.startsWith("walkRight") || p.state.startsWith("walkLeft")){
+    index = Math.floor(p.frameIndex) % frames.length;
+  } else if (p.state==="walkUp" || p.state==="walkDown"){
+    const seq = [0,1,0,1]; index = seq[Math.floor(p.frameIndex)%seq.length];
+  }
+  return {frames,index};
+}
+
+function update(dt){
+  const p = G.player;
+  const v = inputVec();
+  let vx=0, vy=0;
+  if (v.active){
+    vx = v.x * p.speed; vy = v.y * p.speed;
+    if (Math.abs(vx) > Math.abs(vy)){
+      p.facing = (vx>=0) ? "right" : "left";
+      p.state  = (vx>=0) ? "walkRight" : "walkLeft";
+    } else {
+      p.state = (vy>=0) ? "walkDown" : "walkUp";
+    }
+  } else {
+    p.state = (p.facing==="right") ? "idleRight" : "idleLeft";
+  }
+  p.x += vx*dt; p.y += vy*dt;
+
+  const {frames,index} = currentSpriteAndFrames();
+  const img = frames[index];
+  const targetH = Math.max(64, Math.min(512, canvas.height * p.spriteHeightFrac));
+  const scale   = targetH / img.height;
+  const halfW   = (img.width * scale)/2;
+  const halfH   = (targetH)/2;
+
+  p.x = Math.max(halfW, Math.min(G.worldW - halfW, p.x));
+  p.y = Math.max(halfH, Math.min(G.worldH - halfH, p.y));
+
+  const walkFps = 8, idleFps = 2;
+  p.frameIndex += (p.state.startsWith("walk") ? walkFps : idleFps) * dt;
+
+  // camera follows player, clamped
+  G.camX = Math.max(0, Math.min(G.worldW - canvas.width,  p.x - canvas.width/2));
+  G.camY = Math.max(0, Math.min(G.worldH - canvas.height, p.y - canvas.height/2));
+}
+
+function draw(){
+  const {background} = G.images;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(background, -G.camX, -G.camY);
+
+  const p = G.player;
+  const {frames,index} = currentSpriteAndFrames();
+  const img = frames[index];
+  const targetH = Math.max(64, Math.min(512, canvas.height * p.spriteHeightFrac));
+  const scale   = targetH / img.height;
+  const drawW   = img.width * scale;
+  const drawH   = img.height * scale;
+
+  const screenX = Math.round(p.x - G.camX);
+  const screenY = Math.round(p.y - G.camY);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, Math.round(screenX - drawW/2), Math.round(screenY - drawH/2),
+                Math.round(drawW), Math.round(drawH));
+}
+
+async function start(){
+  G.images = await loadAssets();
+  G.worldW = G.images.background.width;
+  G.worldH = G.images.background.height;
+
+  resizeCanvas();
+
+  // Start centered
+  G.player.x = G.worldW/2;
+  G.player.y = G.worldH/2;
+
+  // Respect initial toggle states (desktop starts hidden)
+  const coarse = matchMedia("(pointer:coarse)").matches;
+  toggleStick.checked = coarse; // show on touch devices by default
+  toggleDpad.checked  = coarse ? true : false;
+  applyToggles();
+
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(0.05, (now - last)/1000);
+    last = now;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+}
+start().catch(err=>{
+  console.error(err);
+  const msg = document.createElement('pre');
+  msg.style.color = '#fff'; msg.style.padding='16px';
+  msg.textContent = "Error loading assets:\n" + err.message;
+  document.body.appendChild(msg);
+});
+</script>
+</body>
+</html>
